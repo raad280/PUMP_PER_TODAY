@@ -1,0 +1,31 @@
+[Unit]
+Description=Pump alert scanner (clone of t.me/holder_pump_alert)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# --- edit these three lines -------------------------------------------------
+User=ubuntu
+WorkingDirectory=/opt/pump-alert-clone
+Environment=PUMP_CONFIG=/opt/pump-alert-clone/config.json
+# ----------------------------------------------------------------------------
+ExecStart=/usr/bin/python3 -m src.main --config /opt/pump-alert-clone/config.json
+Restart=always
+RestartSec=5
+# state (dedup + 1h cooldown) lives in data/state.json so a restart never re-sends
+KillSignal=SIGTERM
+TimeoutStopSec=20
+StandardOutput=append:/opt/pump-alert-clone/data/bot.log
+StandardError=append:/opt/pump-alert-clone/data/bot.log
+
+# hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/opt/pump-alert-clone/data
+MemoryMax=512M
+CPUQuota=80%
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,419 @@
+================================================================================
+ PUMP ALERT BOT - SETUP GUIDE
+ A working clone of t.me/holder_pump_alert
+================================================================================
+
+Read this file top to bottom. Setup takes about 10 minutes.
+
+
+--------------------------------------------------------------------------------
+ 1. WHAT IS IN THIS FOLDER
+--------------------------------------------------------------------------------
+
+THE BOT - these 12 files are all it needs to run:
+
+    start.bat              Windows launcher (double-click this)
+    start.sh               Linux / macOS launcher
+    config.json            YOUR SETTINGS - the only file you need to edit
+    requirements.txt       the one Python package it needs (requests)
+    src\main.py            entry point / scan loop
+    src\config.py          reads config.json + .env
+    src\exchange.py        talks to Binance
+    src\detector.py        the pump rule + dedup + 1h cooldown
+    src\formatter.py       builds the exact message text
+    src\jsnum.py           JavaScript number formatting (why it matches exactly)
+    src\notifier.py        posts to Telegram
+    src\__init__.py        (package marker, empty)
+
+OPTIONAL - only if you want to keep comparing against the original channel:
+
+    monitor\live_compare.py     runs beside the real channel and scores agreement
+    monitor\wait_for_alert.py   blocks until the real channel posts
+    monitor\requirements.txt    these two also need beautifulsoup4 + lxml
+
+CREATED AUTOMATICALLY the first time you run it (you do not make these):
+
+    data\state.json        remembers what it already alerted on (survives restarts)
+    logs\bot.log           rolling log
+
+
+--------------------------------------------------------------------------------
+ 2. INSTALL PYTHON (one time)
+--------------------------------------------------------------------------------
+
+WINDOWS
+    1. Go to https://www.python.org/downloads/
+    2. Download Python 3.11 or newer.
+    3. Run the installer and TICK THE BOX "Add python.exe to PATH"
+       (this is the step everyone forgets - it must be ticked).
+    4. Click Install Now.
+
+LINUX (Debian / Ubuntu)
+    sudo apt update && sudo apt install -y python3 python3-pip
+
+MACOS
+    brew install python3        (or download from python.org)
+
+CHECK IT WORKED - open a terminal / Command Prompt and type:
+
+    python --version            (Windows)
+    python3 --version           (Linux / macOS)
+
+You should see "Python 3.11.x" or newer.
+
+
+--------------------------------------------------------------------------------
+ 3. CREATE YOUR TELEGRAM BOT (one time, 3 minutes)
+--------------------------------------------------------------------------------
+
+    1. In Telegram, search for  @BotFather  and open it.
+    2. Send:  /newbot
+    3. Choose a display name, e.g.  My Pump Alerts
+    4. Choose a username ending in "bot", e.g.  my_pump_alerts_bot
+    5. BotFather replies with a TOKEN that looks like:
+           7123456789:AAHx8Qp...a_long_string...Kd9
+       COPY IT. That is your bot_token.
+
+    6. Create your own channel in Telegram (or use an existing one):
+       menu -> New Channel -> give it a name -> Public or Private, your choice.
+    7. Open the channel -> Edit (pencil) -> Administrators -> Add Admin
+       -> pick your new bot -> save.
+       Give it the "Post Messages" permission.
+       *** If you skip this step, every send fails with error 403. ***
+
+    8. Get the channel id:
+       EASIEST - if your channel is PUBLIC, just use its username with an @:
+              "@my_pump_channel"
+       OTHERWISE - post anything in the channel, then open this in a browser
+       (replace the token with yours):
+              https://api.telegram.org/bot<YOUR_TOKEN>/getUpdates
+       Look for  "chat":{"id":-1001234567890  and copy that number,
+       including the -100 prefix.
+
+
+--------------------------------------------------------------------------------
+ 4. PUT YOUR CREDENTIALS IN
+--------------------------------------------------------------------------------
+
+Open  config.json  in Notepad (Windows) or any text editor, and fill in two lines:
+
+    "bot_token": "7123456789:AAHx8Qp...your real token...",
+    "chat_ids": ["-1001234567890"],
+
+Keep the quote marks and the comma. Save the file.
+
+You can list several channels:   "chat_ids": ["-100123...", "@mychannel"]
+
+SAFER ALTERNATIVE (recommended if you will upload this anywhere):
+leave config.json blank and instead create a file named  .env  next to it:
+
+    PUMP_BOT_TOKEN=7123456789:AAHx8Qp...
+    PUMP_CHAT_IDS=-1001234567890
+    PUMP_DRY_RUN=false
+
+
+--------------------------------------------------------------------------------
+ 5. TEST IT
+--------------------------------------------------------------------------------
+
+Open a terminal / Command Prompt IN this folder, then:
+
+WINDOWS
+    cd C:\path\to\pump-alert-bot
+    python -m src.main --test-telegram
+
+LINUX / MACOS
+    cd /path/to/pump-alert-bot
+    python3 -m src.main --test-telegram
+
+A test message should appear in your channel within a couple of seconds.
+If it does, your token, channel id and admin rights are all correct.
+
+Now do one scan pass without posting anything:
+
+    python -m src.main --once --dry-run
+
+Expected output:
+
+    universe: 487 USDT spot pairs
+    pass 1 in 2.7s: fired=0 evaluated=487 below=100% ... nodata=0
+
+"fired=0" just means nothing is pumping 6%+ right now. That is normal -
+the bot averages about 22 alerts per day.
+
+
+--------------------------------------------------------------------------------
+ 6. GO LIVE
+--------------------------------------------------------------------------------
+
+In config.json change:
+
+    "dry_run": true      ->      "dry_run": false
+
+Save. Then start it:
+
+WINDOWS      double-click  start.bat
+LINUX/MACOS  ./start.sh
+
+Leave the window open. Alerts will appear in your channel automatically.
+Press Ctrl+C in that window to stop it.
+
+
+--------------------------------------------------------------------------------
+ 7. KEEP IT RUNNING 24/7
+--------------------------------------------------------------------------------
+
+WINDOWS - Task Scheduler (starts at boot, restarts if it crashes)
+
+    1. Start menu -> "Task Scheduler" -> right side -> "Create Task"
+       (use Create Task, NOT Create Basic Task)
+    2. General tab:
+         - Name: PumpAlert
+         - Tick "Run whether user is logged on or not"
+    3. Triggers tab -> New -> "Begin the task: At startup" -> OK
+    4. Actions tab -> New:
+         - Program/script:  C:\path\to\pump-alert-bot\start.bat
+         - Start in:        C:\path\to\pump-alert-bot
+       -> OK
+    5. Settings tab:
+         - Tick "If the task fails, restart every: 1 minute"
+         - "Attempt to restart up to: 999 times"
+       -> OK, enter your Windows password.
+    6. Power settings: let the screen turn off, but set the PC to NEVER sleep.
+       Control Panel -> Power Options -> Change plan settings ->
+       "Put the computer to sleep: Never"
+
+LINUX - systemd
+
+    sudo cp deploy/pump-alert.service /etc/systemd/system/      (if you have one)
+    # or create /etc/systemd/system/pump-alert.service containing:
+    #
+    # [Unit]
+    # Description=Pump alert bot
+    # After=network-online.target
+    #
+    # [Service]
+    # WorkingDirectory=/home/YOU/pump-alert-bot
+    # ExecStart=/usr/bin/python3 -m src.main --config config.json
+    # Restart=always
+    # RestartSec=10
+    #
+    # [Install]
+    # WantedBy=multi-user.target
+
+    sudo systemctl daemon-reload
+    sudo systemctl enable --now pump-alert
+    journalctl -u pump-alert -f          # watch it live
+
+
+--------------------------------------------------------------------------------
+ 8. SETTINGS YOU MIGHT WANT TO CHANGE
+--------------------------------------------------------------------------------
+
+All in config.json:
+
+    "mode"            "fast"     = scan every 20s (catches pumps earlier)
+                      "faithful" = scan every 74s (exactly like the original)
+
+    "cycle_seconds"   scan interval in seconds (overrides mode)
+    "threshold_pct"   6.0 - the trigger. The original is hard-coded to 6.
+                      Lowering it to 3 will give you far more alerts.
+    "cooldown_seconds" 3600 - minimum 1 hour between two alerts for one pair
+    "dry_run"         true = print only, false = post to Telegram
+    "workers"         20 - parallel requests per scan. Leave it.
+    "log_level"       "INFO", or "DEBUG" when troubleshooting
+
+    "blacklist_file"    "blacklist.json" - pairs to NEVER scan or alert on.
+                      See section 8b below.
+
+    "include_bybit_link"        false (your choice - the original prints an
+                                extra "Pair on Bybit." line)
+    "emulate_duplicate_listings" false. The original has a bug where it posts
+                                the SAME pump twice for newly listed pairs
+                                (about 11.5% of its alerts). Set true to copy
+                                that bug exactly.
+
+
+--------------------------------------------------------------------------------
+ 8b. BLACKLIST - COINS YOU NEVER WANT TO SEE
+--------------------------------------------------------------------------------
+
+Edit  blacklist.json  (it is already in your folder). It is a plain JSON list:
+
+    [
+      "TSLA/USDT",
+      "1000LUNC/USDT",
+      "AMAT/USDT",
+      "BTC/USDT",
+      "RGS/USDT"
+    ]
+
+Rules:
+  * These pairs are removed from the scan entirely - the bot does not even
+    download their candles, so it is slightly faster too.
+  * You can write any of these forms, they all mean the same thing:
+        "BTC/USDT"     "BTCUSDT"     "BTC"     "btc/usdt"
+  * The list is UNIVERSAL. Entries that do not exist on Binance spot are
+    simply ignored - no error, no warning. So you can keep one blacklist
+    file and reuse it for other bots and exchanges.
+  * NO RESTART NEEDED. The file is re-read every scan pass (every 20 s in
+    fast mode). Save it and the change applies within seconds.
+  * To disable the blacklist entirely, set in config.json:
+        "blacklist_file": ""
+
+On startup the log tells you what matched:
+
+    blacklist loaded: 5 pairs from blacklist.json
+    blacklist: 1 of 5 entries match Binance spot and are excluded: BTC
+    universe: 486 USDT spot pairs
+
+If a coin you listed keeps alerting, check the exact spelling against
+Binance - for example Binance spot uses "LUNC", not "1000LUNC" (that is the
+futures naming), and tokenised stocks appear as "TSLAB" / "AMATB".
+Set "log_level": "DEBUG" to see the full list of entries that did not match.
+
+
+--------------------------------------------------------------------------------
+ 9. OPTIONAL: KEEP VERIFYING AGAINST THE ORIGINAL CHANNEL
+--------------------------------------------------------------------------------
+
+This runs your bot in observation mode beside the real channel and scores how
+often you agree. It never posts anything.
+
+    pip install -r monitor\requirements.txt
+    python -m monitor.live_compare --config config.json --report-every 600
+
+Every ~10 minutes it prints:
+
+    LIVE A/B  uptime=86 min  channel_events=2  clone_events=2
+    matched=2  clone_only=0  channel_only=0
+    AGREEMENT (Jaccard)      : 100.00%
+
+Results are also saved to data\ab_report.json, and every event is appended to
+data\ab_events.jsonl so nothing is lost if the monitor restarts.
+
+PUSH THE RESULTS TO YOUR TELEGRAM (recommended)
+
+    python -m monitor.live_compare --config config.json --notify ^
+            --notify-chat -1001234567890
+
+With --notify you get a Telegram message the INSTANT something happens:
+
+    (check mark) A/B MATCH - both bots fired on the same candle
+    SC/USDT   15m candle 10:30 UTC
+    CLONE:            ...full message...
+    ORIGINAL CHANNEL: ...full message...
+    running score: 3 matched / 0 missed / 0 clone-only
+
+Use --notify-chat with your own private chat id so these test updates do not
+clutter your public alert channel. To find your personal chat id, message
+@userinfobot on Telegram.
+
+This is how you get updates without watching a terminal - the monitor tells you.
+
+Leave it running for a few days for a meaningful sample (~22 alerts/day).
+
+
+--------------------------------------------------------------------------------
+10. TROUBLESHOOTING
+--------------------------------------------------------------------------------
+
+"python is not recognized"
+    You did not tick "Add python.exe to PATH" during install. Re-run the
+    installer, choose Modify, and tick it. Or use  py  instead of  python.
+
+Telegram error 403 "bot is not a member of the channel chat"
+    The bot is not an admin of the channel. See step 3.7.
+
+Telegram error 400 "chat not found"
+    Wrong chat_id. A channel id must start with -100. A public channel can
+    also be given as "@username".
+
+No alerts for hours
+    Normal. It averages ~22 per day and only fires on a +6% move inside a
+    15-minute candle. Check logs\bot.log - if you see "below=100%" the bot is
+    working, the market is just quiet.
+
+"nodata" count is high, or many errors
+    Your network or a Binance block. The bot automatically rotates through 6
+    Binance mirror hosts, starting with data-api.binance.vision. If everything
+    fails, your country may be blocking Binance - try a VPN.
+
+Alerts stopped after a restart
+    data\state.json holds the "already alerted" memory. Delete it to reset
+    (you may then see a repeat alert for a pair that fired in the last hour).
+
+The PC must stay awake
+    Screen off is fine. Sleep is not. See step 7.6.
+
+
+--------------------------------------------------------------------------------
+11. HOW IT WORKS (one paragraph)
+--------------------------------------------------------------------------------
+
+Every scan cycle it asks Binance for the last two 15-minute candles of all 487
+USDT spot pairs. For the candle that is still running it computes
+(close - open) / open * 100. If that is 6.0 or more, and it has not already
+alerted for that pair on this candle, and it has not alerted for that pair in
+the last hour, it posts. The volume numbers on lines 3 and 4 are decoration -
+they never affect whether an alert fires. Numbers are formatted with JavaScript
+semantics (toFixed, Math.round, x/0 = Infinity) because that is what the
+original does, which is why the output matches character for character.
+
+================================================================================
+
+================================================================================
+TELEGRAM COMMANDS  (new)
+================================================================================
+The bot now also ACCEPTS commands - in your private chat with the bot.
+They are owner-only: the first person who messages the bot becomes the
+owner (saved to data/owner.json). Everyone else is refused. Pre-set your
+numeric Telegram ID in config.json "owner_ids" if you prefer.
+
+  /help              show the command list
+  /coins             list all coins the bot is tracking
+  /blacklist         show the blacklist
+  /bl_add TSLA BTC   add coin(s) to the blacklist
+  /bl_del TSLA       remove coin(s) from the blacklist
+
+- Adding a coin stops its alerts immediately (next scan, ~20s in fast mode).
+- Removing a coin: it is scanned again within ~15 minutes.
+- Commands never affect alert posting; the bot keeps working either way.
+- To transfer ownership: delete data/owner.json and let the new owner /start.
+- Commands only work in normal mode (not with --dry-run or --once).
+
+================================================================================
+HOW TO UPDATE AN INSTALLED BOT
+================================================================================
+Windows: stop the bot (Ctrl+C), then drag the new pump-alert-bot.zip onto
+update.bat. It copies the new code, keeps your config.json (token), your
+blacklist.json, your .env and your data/ folder, then starts the bot again.
+Linux/Mac:   ./update.sh pump-alert-bot.zip
+
+================================================================================
+BINANCE FUTURES SUPPORT  (new)
+================================================================================
+Besides the 489 Binance SPOT pairs, the bot now also watches Binance USDT-M
+FUTURES - but ONLY the coins that have no spot listing (currently ~170).
+Rules, exactly as requested:
+
+  1. SPOT PRIORITY: if a coin trades on Binance spot, it is alerted from spot
+     only. It is never alerted from futures.
+  2. ONE BLACKLIST: blacklist.json applies to both markets. /bl_add TSLA
+     blocks TSLA everywhere, spot and futures.
+  3. SAME RULE: futures alerts use the same 15-minute candle, +6% pump rule,
+     same cooldown and dedup. Adjustable separately via "futures_threshold_pct".
+  4. Futures alerts are labeled "[Binance Futures]" and the link points to
+     the Binance futures page for that pair.
+  5. If the official futures API (fapi.binance.com) is blocked in your region,
+     the bot automatically falls back to the www.binance.com proxy - no setup
+     needed.
+
+Telegram commands for futures:
+  /futures        - status (ON/OFF) + the list of futures-only pairs tracked
+  /futures_on     - turn futures scanning ON
+  /futures_off    - turn futures scanning OFF (spot alerts continue)
+
+The on/off choice is saved to data/futures_state.json and survives restarts.
+Config file keys: "futures_enabled" (default true), "futures_threshold_pct",
+"futures_refresh_minutes", "futures_state_file".
